@@ -1,0 +1,19 @@
+{
+  "name": "douyin-daily-emoji",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Daily Douyin private message random emoji sender with bubble verification and Feishu failure alert",
+  "scripts": {
+    "send": "node src/run-daily.mjs",
+    "send:force": "node src/run-daily.mjs --force",
+    "open:douyin": "node src/open-douyin.mjs",
+    "test:feishu": "node src/test-feishu.mjs",
+    "launchd:install": "node scripts/install-launchd.mjs",
+    "launchd:uninstall": "node scripts/uninstall-launchd.mjs"
+  },
+  "dependencies": {
+    "puppeteer-core": "^24.0.0"
+  }
+}
