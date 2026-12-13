@@ -11,9 +11,10 @@
   - 发送并校验完成后仅断开脚本连接（`browser.disconnect()`），**不会关闭你的 Chrome 窗口**。
 - **确定性固定执行 + 气泡送达校验**：日常以纯 Node.js 代码 0 Token 稳定运行，自动从 Emoji 池中随机抽取表情发送，并等待校验己方最新聊天气泡文本匹配且无发送失败标识。
 - **当日防重锁 + 休眠唤醒补跑**：通过 `data/state.json` 按 `Asia/Shanghai` 日期记录当日状态；若设定时间（如 `09:00`）Mac 处于合盖休眠状态，开盖唤醒后由 `launchd` 自动补触发一次，同时避免同日重复发送。
-- **成功静默 + 异常 AI 兜底 + 飞书机器人告警**：
+- **成功静默 + 异常重试 + 飞书机器人告警**：
   - 默认成功时不打扰（仅写入本地日志与 `state.json`）；
-  - 遇到页面 DOM 变化等异常时可选调用 `agentapi` 唤醒 AI 兜底；
+  - 遇到页面加载较慢或瞬时 DOM 异常时自动原地重试，无需保持 Antigravity 客户端开启；
+  - 若在 Antigravity 托管环境中开启 `ENABLE_AI_FALLBACK=true`，可选调用 `agentapi` 唤醒 AI 兜底；
   - 遇到登录态过期、安全验证弹窗或最终未送达时，自动通过飞书自定义机器人 Webhook（支持 HMAC-SHA256 签名校验）推送告警。
 
 ---
@@ -52,7 +53,7 @@ cp .env.example .env
 | `CHROME_USER_DATA_DIR` | 持久化 Chrome Profile 目录 | `~/.cache/chrome-devtools-mcp/chrome-profile` |
 | `CHROME_DEBUG_PORT` | 共享本地远程调试端口 | `9333` |
 | `NOTIFY_ON_SUCCESS` | 成功时是否也发飞书通知 | `false` |
-| `ENABLE_AI_FALLBACK` | DOM 异常时是否尝试调用 `agentapi` 兜底 | `true` |
+| `ENABLE_AI_FALLBACK` | 是否在 Antigravity 托管环境（存在 `ANTIGRAVITY_LS_ADDRESS`）下调用 `agentapi` 兜底；`launchd` 模式默认关闭并改用内置重试 + 飞书告警 | `false` |
 | `SCHEDULE_HOUR` / `SCHEDULE_MINUTE` | `launchd` 每日定时触发的小时/分钟（24 小时制） | `9` / `0` |
 | `LAUNCHD_LABEL` | macOS `launchd` 服务标识 | `com.douyin.daily-emoji` |
 

@@ -9,6 +9,7 @@
     "send": "node src/run-daily.mjs",
     "send:force": "node src/run-daily.mjs --force",
     "open:douyin": "node src/open-douyin.mjs",
+    "test": "node --test test/*.test.mjs",
     "test:feishu": "node src/test-feishu.mjs",
     "launchd:install": "node scripts/install-launchd.mjs",
     "launchd:uninstall": "node scripts/uninstall-launchd.mjs"

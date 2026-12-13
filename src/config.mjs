@@ -160,7 +160,7 @@ export function getConfig() {
     ),
     chromeDebugPort: Number.isFinite(debugPort) ? debugPort : 9333,
     notifyOnSuccess: process.env.NOTIFY_ON_SUCCESS === 'true',
-    enableAiFallback: process.env.ENABLE_AI_FALLBACK !== 'false',
+    enableAiFallback: process.env.ENABLE_AI_FALLBACK === 'true',
     aiFallbackTimeoutMs: Number.isFinite(aiFallbackTimeoutMs)
       ? aiFallbackTimeoutMs
       : 180000,

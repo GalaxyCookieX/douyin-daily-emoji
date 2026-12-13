@@ -132,8 +132,34 @@ async function main() {
     process.exit(1);
   }
 
-  try {
-    const result = await sendDailyEmoji({ logger });
+  const NON_RETRYABLE_CODES = new Set([
+    'CONFIG_ERROR',
+    'AUTH_OR_CAPTCHA_REQUIRED',
+    'AMBIGUOUS_OR_MISSING_FRIEND',
+  ]);
+  const MAX_ATTEMPTS = 2;
+
+  let result;
+  let lastError;
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    try {
+      result = await sendDailyEmoji({ logger });
+      break;
+    } catch (err) {
+      lastError = err;
+      logger.error(
+        `第 ${attempt} 次执行失败 [${err.code || 'ERROR'} / ${err.stage || 'unknown'}]: ${err.message}`,
+      );
+      if (attempt < MAX_ATTEMPTS && !NON_RETRYABLE_CODES.has(err.code)) {
+        logger.warn(`首次执行遇到临时异常 (${err.message})，5 秒后自动重试第 2 次...`);
+        await sleep(5000);
+        continue;
+      }
+      break;
+    }
+  }
+
+  if (result) {
     writeJsonAtomic(STATE_FILE, {
       lastSuccessDate: today,
       lastSentAt: getShanghaiTimestamp(),
@@ -153,49 +179,38 @@ async function main() {
         logPath: logger.logPath,
       });
     }
-  } catch (err) {
-    logger.error(`执行失败 [${err.code || 'ERROR'} / ${err.stage || 'unknown'}]: ${err.message}`);
+    return;
+  }
 
-    const skipAiFallback =
-      noAiFallback ||
-      !config.enableAiFallback ||
-      err.code === 'CONFIG_ERROR' ||
-      err.code === 'AUTH_OR_CAPTCHA_REQUIRED' ||
-      err.code === 'AMBIGUOUS_OR_MISSING_FRIEND';
+  const err = lastError;
+  const canTryAiFallback =
+    !noAiFallback &&
+    config.enableAiFallback &&
+    !NON_RETRYABLE_CODES.has(err.code);
 
-    if (!skipAiFallback) {
-      const fallbackResult = await triggerAiFallback({
-        err,
-        today,
-        runId,
-        logger,
-        timeoutMs: config.aiFallbackTimeoutMs,
-      });
-      if (fallbackResult.resolved) {
-        return;
-      }
-      if (fallbackResult.alreadyAlerted) {
-        process.exit(1);
-      }
-      try {
-        await sendFeishuAlert({
-          title: '【告警】抖音每日自动发表情失败',
-          stage: err.stage || 'ai-fallback',
-          reason: fallbackResult.reason || err.message,
-          logPath: logger.logPath,
-          runId,
-        });
-      } catch (alertErr) {
-        logger.error(`飞书告警发送失败: ${alertErr.message}`);
-      }
+  if (canTryAiFallback && !process.env.ANTIGRAVITY_LS_ADDRESS) {
+    logger.warn(
+      '当前进程未处于 Antigravity 托管环境 (缺少 ANTIGRAVITY_LS_ADDRESS)，跳过 agentapi 兜底并直接发送飞书告警',
+    );
+  } else if (canTryAiFallback) {
+    const fallbackResult = await triggerAiFallback({
+      err,
+      today,
+      runId,
+      logger,
+      timeoutMs: config.aiFallbackTimeoutMs,
+    });
+    if (fallbackResult.resolved) {
+      return;
+    }
+    if (fallbackResult.alreadyAlerted) {
       process.exit(1);
     }
-
     try {
       await sendFeishuAlert({
         title: '【告警】抖音每日自动发表情失败',
-        stage: err.stage || 'script',
-        reason: err.message,
+        stage: err.stage || 'ai-fallback',
+        reason: fallbackResult.reason || err.message,
         logPath: logger.logPath,
         runId,
       });
@@ -204,6 +219,19 @@ async function main() {
     }
     process.exit(1);
   }
+
+  try {
+    await sendFeishuAlert({
+      title: '【告警】抖音每日自动发表情失败',
+      stage: err.stage || 'script',
+      reason: err.message,
+      logPath: logger.logPath,
+      runId,
+    });
+  } catch (alertErr) {
+    logger.error(`飞书告警发送失败: ${alertErr.message}`);
+  }
+  process.exit(1);
 }
 
 main();

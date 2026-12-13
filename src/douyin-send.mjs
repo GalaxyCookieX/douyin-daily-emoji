@@ -51,71 +51,121 @@ async function getDouyinPage(browser) {
     timeout: 30000,
   });
 
-  await sleep(4000);
+  await sleep(1500);
   return page;
 }
 
 /**
- * Inspect page for login state or CAPTCHA challenges.
+ * Poll page hydration and inspect for login state or CAPTCHA challenges.
  * Never clicks or attempts to solve/bypass CAPTCHAs.
  */
-async function ensureAuthenticatedAndNoCaptcha(page) {
-  const check = await page.evaluate(() => {
-    const isVisible = (el) => {
-      if (!el) return false;
-      const style = window.getComputedStyle(el);
-      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
-        return false;
+export async function ensureAuthenticatedAndNoCaptcha(
+  page,
+  logger,
+  { timeoutMs = 25000, pollMs = 500, loginConfirmMs = 4000 } = {},
+) {
+  const deadline = Date.now() + timeoutMs;
+  let needsLoginSince = null;
+  let lastCheck = { hasCaptcha: false, needsLogin: false, hasImEntry: false, hasAvatar: false };
+
+  while (true) {
+    lastCheck = await page.evaluate(() => {
+      const isVisible = (el) => {
+        if (!el) return false;
+        const style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+          return false;
+        }
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      };
+
+      const captchaSelectors = [
+        '#captcha_container',
+        '.captcha_verify_container',
+        'iframe[src*="captcha"]',
+        'iframe[src*="verify"]',
+        '[id*="captcha"]',
+      ];
+      const hasCaptchaNode = captchaSelectors.some((sel) =>
+        Array.from(document.querySelectorAll(sel)).some(isVisible),
+      );
+      const bodyText = document.body?.innerText || '';
+      const hasCaptchaText =
+        bodyText.includes('请完成下列验证') ||
+        bodyText.includes('拖动滑块') ||
+        bodyText.includes('安全验证');
+
+      const headerLoginBtn = Array.from(
+        document.querySelectorAll('header button, [role="banner"] button, button, [role="button"]'),
+      ).some((el) => isVisible(el) && el.textContent?.trim() === '登录');
+
+      const hasLoginModal =
+        bodyText.includes('登录后免费畅享高清视频') ||
+        (bodyText.includes('扫码登录') && bodyText.includes('验证码登录'));
+
+      const hasImEntry = isVisible(document.querySelector('[data-e2e="im-entry"]'));
+      const hasAvatar = isVisible(document.querySelector('[data-e2e="live-avatar"]'));
+
+      return {
+        hasCaptcha: hasCaptchaNode || hasCaptchaText,
+        needsLogin: headerLoginBtn || hasLoginModal,
+        hasImEntry,
+        hasAvatar,
+      };
+    });
+
+    if (lastCheck.hasCaptcha) {
+      throw new AutomationError(
+        '检测到抖音安全验证/滑块弹窗，脚本已安全中止，请在 Chrome 中手动完成验证',
+        { code: 'AUTH_OR_CAPTCHA_REQUIRED', stage: 'captcha-check' },
+      );
+    }
+
+    if (lastCheck.hasImEntry && (!lastCheck.needsLogin || lastCheck.hasAvatar)) {
+      return;
+    }
+
+    if (lastCheck.needsLogin && !lastCheck.hasAvatar && !lastCheck.hasImEntry) {
+      if (needsLoginSince === null) {
+        needsLoginSince = Date.now();
+      } else if (Date.now() - needsLoginSince >= loginConfirmMs) {
+        throw new AutomationError(
+          '抖音当前处于未登录状态，请在持久化 Chrome 窗口中扫码登录一次',
+          { code: 'AUTH_OR_CAPTCHA_REQUIRED', stage: 'auth-check' },
+        );
       }
-      const rect = el.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0;
-    };
+    } else {
+      needsLoginSince = null;
+    }
 
-    const captchaSelectors = [
-      '#captcha_container',
-      '.captcha_verify_container',
-      'iframe[src*="captcha"]',
-      'iframe[src*="verify"]',
-      '[id*="captcha"]',
-    ];
-    const hasCaptchaNode = captchaSelectors.some((sel) =>
-      Array.from(document.querySelectorAll(sel)).some(isVisible),
-    );
-    const bodyText = document.body?.innerText || '';
-    const hasCaptchaText =
-      bodyText.includes('请完成下列验证') ||
-      bodyText.includes('拖动滑块') ||
-      bodyText.includes('安全验证');
-
-    const headerLoginBtn = Array.from(
-      document.querySelectorAll('header button, [role="banner"] button, button, [role="button"]'),
-    ).some((el) => isVisible(el) && el.textContent?.trim() === '登录');
-
-    const hasLoginModal =
-      bodyText.includes('登录后免费畅享高清视频') ||
-      (bodyText.includes('扫码登录') && bodyText.includes('验证码登录'));
-
-    return {
-      hasCaptcha: hasCaptchaNode || hasCaptchaText,
-      needsLogin: headerLoginBtn || hasLoginModal,
-    };
-  });
-
-  if (check.hasCaptcha) {
-    throw new AutomationError(
-      '检测到抖音安全验证/滑块弹窗，脚本已安全中止，请在 Chrome 中手动完成验证',
-      { code: 'AUTH_OR_CAPTCHA_REQUIRED', stage: 'captcha-check' },
-    );
+    if (Date.now() >= deadline) {
+      break;
+    }
+    await sleep(pollMs);
   }
-  if (check.needsLogin) {
+
+  if (lastCheck.needsLogin && !lastCheck.hasAvatar) {
     throw new AutomationError(
       '抖音当前处于未登录状态，请在持久化 Chrome 窗口中扫码登录一次',
       { code: 'AUTH_OR_CAPTCHA_REQUIRED', stage: 'auth-check' },
     );
   }
+
+  logger?.warn?.('页面水合等待超时，继续尝试定位私信入口');
 }
 
-async function openPrivateMessageDialog(page, logger) {
+export async function openPrivateMessageDialog(
+  page,
+  logger,
+  {
+    entryWaitMs = 15000,
+    pollMs = 300,
+    maxClicks = 3,
+    dialogWaitPerClickMs = 5000,
+    retryDelayMs = 1500,
+  } = {},
+) {
   const isDialogOpen = async () =>
     page.evaluate(() => {
       const dialog = document.querySelector('[data-e2e="im-dialog"]');
@@ -130,60 +180,8 @@ async function openPrivateMessageDialog(page, logger) {
       );
     });
 
-  if (await isDialogOpen()) {
-    logger?.info('检测到私信弹窗已处于打开状态');
-    return;
-  }
-
-  const triggerRect = await page.evaluate(() => {
-    const isVisible = (el) => {
-      if (!el) return false;
-      const style = window.getComputedStyle(el);
-      if (style.display === 'none' || style.visibility === 'hidden') return false;
-      const rect = el.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0;
-    };
-
-    const primary = document.querySelector('[data-e2e="im-entry"]');
-    if (isVisible(primary)) {
-      const r = primary.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2, label: 'im-entry' };
-    }
-
-    const candidates = Array.from(
-      document.querySelectorAll('header *, [role="banner"] *, a, button, div, span'),
-    ).filter((el) => {
-      if (!isVisible(el)) return false;
-      const rect = el.getBoundingClientRect();
-      if (rect.top > 120 || rect.width > 160 || rect.height > 80) return false;
-      const text = el.textContent?.trim();
-      return text === '私信' || text === '消息';
-    });
-
-    candidates.sort((a, b) => a.querySelectorAll('*').length - b.querySelectorAll('*').length);
-    const fallback = candidates[0];
-    if (!fallback) return null;
-    const r = fallback.getBoundingClientRect();
-    return {
-      x: r.left + r.width / 2,
-      y: r.top + r.height / 2,
-      label: fallback.textContent?.trim() || '消息',
-    };
-  });
-
-  if (!triggerRect) {
-    throw new AutomationError('未在抖音顶部栏找到私信入口 ([data-e2e="im-entry"])', {
-      code: 'DOM_INTERACTION_ERROR',
-      stage: 'open-im-panel',
-    });
-  }
-
-  logger?.info(`点击顶部私信入口 (${triggerRect.label}) 打开私信弹窗`);
-  await page.mouse.click(triggerRect.x, triggerRect.y);
-
-  const deadline = Date.now() + 8000;
-  while (Date.now() < deadline) {
-    const ready = await page.evaluate(() => {
+  const isDialogReady = async () =>
+    page.evaluate(() => {
       const dialog = document.querySelector('[data-e2e="im-dialog"]');
       if (!dialog) return false;
       const style = window.getComputedStyle(dialog);
@@ -193,19 +191,105 @@ async function openPrivateMessageDialog(page, logger) {
       }
       return dialog.querySelectorAll('[data-e2e="conversation-item"]').length > 0;
     });
-    if (ready) {
-      await sleep(800);
-      return;
-    }
-    await sleep(300);
-  }
 
   if (await isDialogOpen()) {
-    await sleep(800);
+    logger?.info('检测到私信弹窗已处于打开状态');
     return;
   }
 
-  throw new AutomationError('点击私信入口后未能打开私信弹窗 ([data-e2e="im-dialog"])', {
+  const findImEntryRect = () =>
+    page.evaluate(() => {
+      const isVisible = (el) => {
+        if (!el) return false;
+        const style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden') return false;
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      };
+      const primary = document.querySelector('[data-e2e="im-entry"]');
+      if (!isVisible(primary)) return null;
+      const r = primary.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, label: 'im-entry' };
+    });
+
+  const findFallbackEntryRect = () =>
+    page.evaluate(() => {
+      const isVisible = (el) => {
+        if (!el) return false;
+        const style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden') return false;
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      };
+      const candidates = Array.from(
+        document.querySelectorAll('header *, [role="banner"] *, a, button, div, span'),
+      ).filter((el) => {
+        if (!isVisible(el)) return false;
+        const rect = el.getBoundingClientRect();
+        if (rect.top > 120 || rect.width > 160 || rect.height > 80) return false;
+        const text = el.textContent?.trim();
+        return text === '私信' || text === '消息';
+      });
+      candidates.sort((a, b) => a.querySelectorAll('*').length - b.querySelectorAll('*').length);
+      const fallback = candidates[0];
+      if (!fallback) return null;
+      const r = fallback.getBoundingClientRect();
+      return {
+        x: r.left + r.width / 2,
+        y: r.top + r.height / 2,
+        label: fallback.textContent?.trim() || '消息',
+      };
+    });
+
+  // Explicitly wait for [data-e2e="im-entry"] hydration before ever falling back to static text
+  let entryRect = await findImEntryRect();
+  const entryDeadline = Date.now() + entryWaitMs;
+  while (!entryRect && Date.now() < entryDeadline) {
+    await sleep(pollMs);
+    entryRect = await findImEntryRect();
+  }
+
+  if (!entryRect) {
+    entryRect = await findFallbackEntryRect();
+  }
+
+  if (!entryRect) {
+    throw new AutomationError('未在抖音顶部栏找到私信入口 ([data-e2e="im-entry"])', {
+      code: 'DOM_INTERACTION_ERROR',
+      stage: 'open-im-panel',
+    });
+  }
+
+  for (let attempt = 1; attempt <= maxClicks; attempt++) {
+    const freshRect = (await findImEntryRect()) || (await findFallbackEntryRect()) || entryRect;
+    logger?.info(
+      `点击顶部私信入口 (${freshRect.label}) 打开私信弹窗${attempt > 1 ? ` (第 ${attempt}/${maxClicks} 次)` : ''}`,
+    );
+    await page.mouse.click(freshRect.x, freshRect.y);
+
+    const dialogDeadline = Date.now() + dialogWaitPerClickMs;
+    while (Date.now() < dialogDeadline) {
+      if (await isDialogReady()) {
+        await sleep(800);
+        return;
+      }
+      await sleep(pollMs);
+    }
+
+    if (await isDialogOpen()) {
+      await sleep(800);
+      return;
+    }
+
+    if (attempt < maxClicks) {
+      logger?.warn?.(
+        `第 ${attempt} 次点击私信入口后弹窗尚未打开，${(retryDelayMs / 1000).toFixed(1)} 秒后重试...`,
+      );
+      await sleep(retryDelayMs);
+    }
+  }
+
+  throw new AutomationError('多次点击私信入口后仍未能打开私信弹窗 ([data-e2e="im-dialog"])', {
     code: 'DOM_INTERACTION_ERROR',
     stage: 'open-im-panel',
   });
@@ -498,7 +582,7 @@ export async function sendDailyEmoji({ logger } = {}) {
 
   try {
     const page = await getDouyinPage(browser);
-    await ensureAuthenticatedAndNoCaptcha(page);
+    await ensureAuthenticatedAndNoCaptcha(page, logger);
     await openPrivateMessageDialog(page, logger);
     await findAndSelectFriend(page, targetFriendName, logger);
     await sendEmojiAndVerify(page, emoji, logger);
