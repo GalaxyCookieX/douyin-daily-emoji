@@ -47,6 +47,10 @@ export async function ensureBrowserConnected({ logger } = {}) {
       '--no-first-run',
       '--no-default-browser-check',
       '--hide-crash-restore-bubble',
+      '--disable-features=MacWebContentsOcclusion',
+      '--disable-backgrounding-occluded-windows',
+      '--disable-renderer-backgrounding',
+      '--disable-background-timer-throttling',
     ];
 
     const child = spawn(chromeExecutablePath, args, {

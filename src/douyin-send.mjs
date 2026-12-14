@@ -46,6 +46,13 @@ async function getDouyinPage(browser) {
   const page = existing || (await browser.newPage());
   await page.bringToFront();
 
+  try {
+    const cdp = await page.createCDPSession();
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  } catch {
+    // Non-fatal if CDP focus emulation is unavailable
+  }
+
   await page.goto('https://www.douyin.com/', {
     waitUntil: 'domcontentloaded',
     timeout: 30000,
@@ -206,7 +213,9 @@ export async function openPrivateMessageDialog(
         const rect = el.getBoundingClientRect();
         return rect.width > 0 && rect.height > 0;
       };
-      const primary = document.querySelector('[data-e2e="im-entry"]');
+      const primary =
+        document.querySelector('[data-e2e="im-entry"] [data-e2e="something-button"]') ||
+        document.querySelector('[data-e2e="im-entry"]');
       if (!isVisible(primary)) return null;
       const r = primary.getBoundingClientRect();
       return { x: r.left + r.width / 2, y: r.top + r.height / 2, label: 'im-entry' };
@@ -266,6 +275,14 @@ export async function openPrivateMessageDialog(
       `点击顶部私信入口 (${freshRect.label}) 打开私信弹窗${attempt > 1 ? ` (第 ${attempt}/${maxClicks} 次)` : ''}`,
     );
     await page.mouse.click(freshRect.x, freshRect.y);
+    if (attempt >= 2) {
+      await page.evaluate(() => {
+        const target =
+          document.querySelector('[data-e2e="im-entry"] [data-e2e="something-button"]') ||
+          document.querySelector('[data-e2e="im-entry"]');
+        target?.click?.();
+      });
+    }
 
     const dialogDeadline = Date.now() + dialogWaitPerClickMs;
     while (Date.now() < dialogDeadline) {

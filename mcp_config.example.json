@@ -5,7 +5,11 @@
       "args": [
         "-y",
         "chrome-devtools-mcp@latest",
-        "--chrome-arg=--remote-debugging-port=9333"
+        "--chrome-arg=--remote-debugging-port=9333",
+        "--chrome-arg=--disable-features=MacWebContentsOcclusion",
+        "--chrome-arg=--disable-backgrounding-occluded-windows",
+        "--chrome-arg=--disable-renderer-backgrounding",
+        "--chrome-arg=--disable-background-timer-throttling"
       ]
     }
   }

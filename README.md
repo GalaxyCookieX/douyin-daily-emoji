@@ -100,7 +100,7 @@ npm run launchd:uninstall
 
 ## 与 `chrome-devtools-mcp` 共用浏览器
 
-如果你同时在 AI 客户端中使用 `chrome-devtools-mcp`，请确保 MCP 配置中**不要**使用 `--isolated`，并加上 `--chrome-arg=--remote-debugging-port=9333`（完整示例见 [mcp_config.example.json](./mcp_config.example.json)），这样两边会无缝复用同一个持久化登录窗口，避免 Profile 目录锁冲突。
+如果你同时在 AI 客户端中使用 `chrome-devtools-mcp`，请确保 MCP 配置中**不要**使用 `--isolated`，并加上 `--chrome-arg=--remote-debugging-port=9333` 以及 macOS 防遮挡降速参数（`--disable-features=MacWebContentsOcclusion` 等，完整示例见 [mcp_config.example.json](./mcp_config.example.json)），这样两边会无缝复用同一个持久化登录窗口，避免 Profile 目录锁冲突或后台窗口被系统冻结。
 
 ---
 
